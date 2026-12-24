@@ -109,7 +109,7 @@ jobs:
           TAG="${GITHUB_SHA::12}"
           echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
           echo "TAG=$TAG" >> "$GITHUB_ENV"
-          docker build -f api/Dockerfile.secure --build-arg APP_VERSION="$TAG" -t "$IMAGE:$TAG" api
+          docker build -f api/Dockerfile.secure --build-arg APP_VERSION="$TAG" --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" -t "$IMAGE:$TAG" api
       - name: SBOM, the list of everything inside (syft)
         uses: anchore/sbom-action@v0.24.0
         with:
