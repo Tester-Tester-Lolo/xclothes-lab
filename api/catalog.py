@@ -1,5 +1,5 @@
-"""Version 2: Nour's feature. Show a badge when stock is low."""
-LOW_STOCK = 5
+"""Version 3: a refactor that forgot to commit one file."""
+from stock_rules import LOW_STOCK  # stock_rules.py was never added to git
 
 
 def to_item(row):
