@@ -1,0 +1,23 @@
+# Karim's version of the API image: the same app with less inside it to attack.
+# Stage 1 installs the Python packages. Stage 2 copies only the result.
+FROM python:3.13-slim AS build
+WORKDIR /build
+COPY requirements.txt .
+RUN pip install --no-cache-dir --prefix=/install -r requirements.txt
+
+FROM python:3.13-slim
+# no .pyc files (the disk will be read-only), logs go straight out
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+# pip is a build tool: the running shop never needs it. The app gets its own user.
+RUN python -m pip uninstall -y pip \
+ && groupadd --gid 10001 shop \
+ && useradd --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin shop
+COPY --from=build /install /usr/local
+WORKDIR /app
+# name the files: nothing else from the folder can slip into the image
+COPY app.py catalog.py worker.py ./
+ARG APP_VERSION=dev
+ENV APP_VERSION=$APP_VERSION
+USER 10001:10001
+EXPOSE 8000
+CMD ["gunicorn", "--bind", "0.0.0.0:8000", "--workers", "2", "--worker-tmp-dir", "/dev/shm", "--access-logfile", "-", "app:app"]

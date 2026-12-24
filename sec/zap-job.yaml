@@ -1,0 +1,18 @@
+# Optional: OWASP ZAP looks at the running shop the way an attacker's browser would (DAST).
+# Heavy: about 1.7 GB to download and a minute of one CPU core. Runs in its own namespace.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: zap-baseline
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 3600
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: zap
+          image: ghcr.io/zaproxy/zaproxy:stable
+          args: ["zap-baseline.py", "-t", "http://web.shop.svc.cluster.local:8080", "-I"]
+          resources:
+            limits: {cpu: "1", memory: 1Gi}

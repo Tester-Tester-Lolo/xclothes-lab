@@ -1,0 +1,141 @@
+# Karim's pipeline: Omar's road, with a security gate at every step.
+# Pin it before the first push:  sec/pin-actions.sh .github/workflows/ci.yml
+name: ci-secure
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions: {}                  # no job gets anything it did not ask for
+
+jobs:
+  secrets:
+    name: secrets (gitleaks)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0         # the whole history: deleted secrets still live in old commits
+          persist-credentials: false
+      - name: Scan every commit for secrets
+        env:
+          GL: "8.30.1"
+        run: |
+          base="https://github.com/gitleaks/gitleaks/releases/download/v${GL}"
+          curl -sSfLO "$base/gitleaks_${GL}_linux_x64.tar.gz"
+          curl -sSfLO "$base/gitleaks_${GL}_checksums.txt"
+          sha256sum --check --ignore-missing "gitleaks_${GL}_checksums.txt"
+          tar -xzf "gitleaks_${GL}_linux_x64.tar.gz" gitleaks
+          ./gitleaks git --redact --verbose .
+
+  sast:
+    name: code (semgrep)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    container:
+      image: semgrep/semgrep:latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: semgrep scan --config p/python --severity ERROR --error --metrics=off
+
+  deps:
+    name: dependencies (grype)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: anchore/scan-action@v7.4.0
+        with:
+          path: "."
+          fail-build: true
+          severity-cutoff: high
+          only-fixed: true
+          output-format: table
+
+  test:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: shop
+          POSTGRES_USER: shop
+          POSTGRES_PASSWORD: shop-ci-only
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U shop -d shop"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:8-alpine
+        ports: ["6379:6379"]
+    env:
+      DATABASE_URL: postgresql://shop:shop-ci-only@localhost:5432/shop
+      REDIS_URL: redis://localhost:6379/0
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: pip install -r api/requirements.txt pytest
+      - run: pytest -q api
+
+  image:
+    name: build, scan, sign
+    needs: [secrets, sast, deps, test]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write            # push to ghcr.io
+      id-token: write            # keyless signing: GitHub vouches for this exact workflow
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Build the hardened image (not pushed yet)
+        run: |
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}/api"
+          TAG="${GITHUB_SHA::12}"
+          echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+          docker build -f api/Dockerfile.secure --build-arg APP_VERSION="$TAG" -t "$IMAGE:$TAG" api
+      - name: SBOM, the list of everything inside (syft)
+        uses: anchore/sbom-action@v0.24.0
+        with:
+          image: ${{ env.IMAGE }}:${{ env.TAG }}
+          format: spdx-json
+          output-file: sbom.spdx.json
+          upload-artifact: false
+      - name: Gate on critical vulnerabilities that have a fix (grype)
+        uses: anchore/scan-action@v7.4.0
+        with:
+          sbom: sbom.spdx.json
+          fail-build: true
+          severity-cutoff: critical
+          only-fixed: true
+          output-format: table
+      - name: Push, then read back the digest
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE:$TAG"
+          DIGEST=$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE:$TAG" | cut -d@ -f2)
+          echo "DIGEST=$DIGEST" >> "$GITHUB_ENV"
+      - uses: sigstore/cosign-installer@v4.1.2
+      - name: Sign the digest and attach the SBOM (keyless)
+        run: |
+          cosign sign --yes "$IMAGE@$DIGEST"
+          cosign attest --yes --type spdxjson --predicate sbom.spdx.json "$IMAGE@$DIGEST"
+          echo "Signed $IMAGE@$DIGEST" | tee -a "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>x-clothes</title>
+<style>
+  :root{--snow:#f2f1ec;--concrete:#d6d3ca;--graphite:#262827;--red:#b23a2a;--teal:#2f6f68;--sky:#c9d8de}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--snow);color:var(--graphite);font:16px/1.5 system-ui,sans-serif}
+  header{background:var(--concrete);border-bottom:4px solid var(--graphite);padding:14px 22px;display:flex;justify-content:space-between;align-items:center}
+  header b{font-size:24px;letter-spacing:.06em;text-transform:uppercase}
+  main{max-width:880px;margin:28px auto;padding:0 18px;display:grid;grid-template-columns:1fr 1fr;gap:26px}
+  @media(max-width:700px){main{grid-template-columns:1fr}}
+  .pic{background:var(--sky);border:3px solid var(--graphite);box-shadow:8px 8px 0 var(--graphite);aspect-ratio:1;display:grid;place-items:center}
+  h1{margin:0 0 6px;font-size:30px;line-height:1.15}
+  .price{font-size:24px;font-weight:700}
+  .badge{display:inline-block;background:var(--red);color:#fff;font-weight:700;padding:3px 12px;margin:10px 0}
+  button{font:inherit;font-weight:700;border:3px solid var(--graphite);background:#fff;padding:10px 18px;margin:12px 8px 0 0;cursor:pointer}
+  button.go{background:var(--teal);color:#fff}
+  .debug{margin-top:22px;border-top:3px dashed var(--graphite);padding-top:10px;font:14px/1.6 ui-monospace,monospace}
+  #msg{font-weight:700;margin-top:12px}
+</style>
+</head>
+<body>
+<header><b>x-clothes</b><span id="cart">Cart: 0</span></header>
+<main>
+  <div class="pic" aria-hidden="true">
+    <svg viewBox="0 0 200 200" width="70%"><path d="M62 40l38 14 38-14 42 26-16 34-18-8v84H54V92l-18 8-16-34z" fill="#8f8c85" stroke="#262827" stroke-width="6" stroke-linejoin="round"/><path d="M84 47q16 16 32 0" fill="none" stroke="#262827" stroke-width="6"/><path d="M58 150h84M58 164h84" stroke="#262827" stroke-width="4" opacity=".5"/></svg>
+  </div>
+  <section>
+    <h1 id="name">Loading...</h1>
+    <div class="price" id="price"></div>
+    <div id="badge"></div>
+    <button id="add">Add to cart</button><button class="go" id="pay">Checkout (test mode)</button>
+    <div id="msg"></div>
+    <div class="debug">
+      Answered by: <span id="pod">?</span><br>
+      Cache: <span id="hit">?</span><br>
+      App version: <span id="ver">?</span>
+    </div>
+  </section>
+</main>
+<script>
+let cartId = null, count = 0;
+const $ = id => document.getElementById(id);
+async function load() {
+  const r = await fetch('/api/products/417');
+  const p = await r.json();
+  $('name').textContent = p.name;
+  $('price').textContent = p.price_egp + ' EGP';
+  $('badge').innerHTML = p.badge ? '<span class="badge"></span>' : '';
+  if (p.badge) $('badge').firstChild.textContent = p.badge;
+  $('pod').textContent = r.headers.get('X-Served-By');
+  $('hit').textContent = r.headers.get('X-Cache');
+  $('ver').textContent = r.headers.get('X-App-Version');
+}
+$('add').onclick = async () => {
+  const r = await fetch('/api/cart', {method: 'POST', headers: Object.assign({'Content-Type': 'application/json'}, cartId ? {'X-Cart-Id': cartId} : {}), body: JSON.stringify({product_id: 417, qty: 1})});
+  const c = await r.json(); cartId = c.cart_id; count += 1; $('cart').textContent = 'Cart: ' + count;
+};
+$('pay').onclick = async () => {
+  if (!cartId) { $('msg').textContent = 'Add the pullover to your cart first.'; return; }
+  const r = await fetch('/api/checkout', {method: 'POST', headers: {'X-Cart-Id': cartId}});
+  const o = await r.json();
+  $('msg').textContent = o.order_id ? 'Order ' + o.order_id + ' confirmed (' + o.payment + ')' : o.error;
+  cartId = null; count = 0; $('cart').textContent = 'Cart: 0';
+};
+load();
+</script>
+</body>
+</html>

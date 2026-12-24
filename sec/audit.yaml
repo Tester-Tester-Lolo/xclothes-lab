@@ -1,0 +1,24 @@
+# Audit policy for the lab cluster: who did what to the cluster, never the content.
+# The first rule that matches decides. Metadata = who, when, what, from where; no request bodies.
+apiVersion: audit.k8s.io/v1
+kind: Policy
+omitStages: ["RequestReceived"]
+rules:
+  # every read or change of a Secret, by anyone
+  - level: Metadata
+    resources:
+      - group: ""
+        resources: ["secrets"]
+  # skip the cluster's own chatter
+  - level: None
+    resources:
+      - group: "coordination.k8s.io"
+        resources: ["leases"]
+      - group: ""
+        resources: ["events"]
+  - level: None
+    userGroups: ["system:nodes"]
+  - level: None
+    verbs: ["get", "list", "watch"]
+  # every other change, by anyone
+  - level: Metadata

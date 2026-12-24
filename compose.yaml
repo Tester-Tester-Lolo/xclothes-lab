@@ -1,0 +1,36 @@
+# x-clothes on one machine: the same parts as the cluster, started with one command.
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: shop
+      POSTGRES_USER: shop
+      POSTGRES_PASSWORD: shop-local-only
+    volumes:
+      - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U shop -d shop"]
+      interval: 3s
+      retries: 20
+  cache:
+    image: redis:8-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+  api:
+    build: ./api
+    environment:
+      DATABASE_URL: postgresql://shop:shop-local-only@db:5432/shop
+      REDIS_URL: redis://cache:6379/0
+    depends_on:
+      db: {condition: service_healthy}
+      cache: {condition: service_started}
+  worker:
+    build: ./api
+    command: ["python", "worker.py"]
+    environment:
+      REDIS_URL: redis://cache:6379/0
+    depends_on: [cache]
+  web:
+    build: ./web
+    ports:
+      - "127.0.0.1:8081:8080"
+    depends_on: [api]
