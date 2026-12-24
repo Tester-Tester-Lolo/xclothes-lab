@@ -56,3 +56,8 @@ def test_empty_checkout_is_refused(client):
 
 def test_bad_cart_input(client):
     assert client.post("/api/cart", json={"product_id": "abc"}).status_code == 400
+
+
+def test_low_stock_badge(client):
+    assert client.get("/api/products/417").json["badge"] == "Only 3 left"
+    assert "badge" not in client.get("/api/products/418").json
